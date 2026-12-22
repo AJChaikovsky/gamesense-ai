@@ -154,3 +154,20 @@ async def test_ratings_are_saved_with_tip_text(tmp_path: Any) -> None:
     assert rows[0]["rating"] == "useful" and rows[0]["message"] == tip.message
     assert rows[0]["game_id"] == "minecraft" and rows[0]["provider"] == "mock"
     assert "image" not in json.dumps(rows[0])
+
+
+@pytest.mark.parametrize(
+    ("layout", "images", "guided"), [("baseline", 2, False), ("focus", 4, True)]
+)
+async def test_frame_layout_sets_the_images_sent(layout: str, images: int, guided: bool) -> None:
+    seen: list[AnalysisRequest] = []
+
+    class Spy(MockProvider):
+        async def analyze(self, request: AnalysisRequest) -> AnalysisResult:
+            seen.append(request)
+            return await super().analyze(request)
+
+    loop, _, clock = _loop(Spy(latency_s=0), frame_layout=layout)
+    await _drive(loop, clock, [0, 200, 0, 200])
+    assert seen and len(seen[0].frames_jpeg) == images
+    assert ("Images in this request" in seen[0].context) is guided

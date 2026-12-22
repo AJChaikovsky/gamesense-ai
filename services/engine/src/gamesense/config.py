@@ -47,8 +47,10 @@ class Settings:
     sample_fps: float = 4.0
     buffer_seconds: float = 60.0
     max_width: int = 1280
-    model_frame_width: int = 1024
-    frames_per_call: int = 2
+    # Which images each model call sends (capture/views.py): baseline, sharp or focus.
+    frame_layout: str = "baseline"
+    # Width of the sharp copy kept for zoomed crops; only used by layouts with crops.
+    detail_width: int = 1920
     hourly_budget_usd: float = 0.50
     min_call_interval: float = 3.0
     heartbeat_trigger_seconds: float = 20.0
@@ -82,4 +84,5 @@ class Settings:
             save_feedback=os.environ.get("GAMESENSE_SAVE_FEEDBACK", "1") != "0",
             gsi_port=int(os.environ.get("GAMESENSE_GSI_PORT") or 3727),
             gsi_record=os.environ.get("GAMESENSE_GSI_RECORD") or None,
+            frame_layout=os.environ.get("GAMESENSE_FRAME_LAYOUT") or "baseline",
         )

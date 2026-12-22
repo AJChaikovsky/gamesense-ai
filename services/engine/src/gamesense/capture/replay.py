@@ -23,6 +23,32 @@ def downscale(image: np.ndarray, max_width: int) -> np.ndarray:
     return cv2.resize(image, (max_width, round(height * scale)), interpolation=cv2.INTER_AREA)
 
 
+def make_frame(
+    index: int, timestamp: float, image: np.ndarray, max_width: int, detail_width: int = 0
+) -> Frame:
+    """Build a buffer frame from a full-size capture.
+
+    The frame's ``image`` is downscaled to ``max_width``. When the capture is wider than
+    that and ``detail_width`` is larger, a sharper copy (downscaled to ``detail_width``)
+    rides along as ``detail`` for zoomed crops. Both are fresh arrays, never views of
+    ``image``, because capture buffers are only valid during their callback.
+    """
+    width = image.shape[1]
+    detail: np.ndarray | None = None
+    if detail_width > max_width and width > max_width:
+        detail = np.array(downscale(image, detail_width), dtype=np.uint8, copy=True)
+        small = downscale(detail, max_width)
+    else:
+        small = downscale(image, max_width)
+    return Frame(
+        id=f"f{index}",
+        index=index,
+        timestamp=timestamp,
+        image=np.array(small, dtype=np.uint8, copy=True),
+        detail=detail,
+    )
+
+
 class ReplaySource:
     """Plays a recorded gameplay video into the ring buffer at real-time speed.
 
@@ -40,6 +66,7 @@ class ReplaySource:
         *,
         sample_fps: float = 4.0,
         max_width: int = 1280,
+        detail_width: int = 0,
         loop: bool = True,
         realtime: bool = True,
     ) -> None:
@@ -50,6 +77,7 @@ class ReplaySource:
         self._buffer = buffer
         self._sample_fps = sample_fps
         self._max_width = max_width
+        self._detail_width = detail_width
         self._loop = loop
         self._realtime = realtime
         self._stop = threading.Event()
@@ -111,11 +139,12 @@ class ReplaySource:
                         if delay > 0 and self._stop.wait(delay):
                             return
                     self._buffer.append(
-                        Frame(
-                            id=f"f{self._index}",
-                            index=self._index,
-                            timestamp=time.monotonic(),
-                            image=downscale(image, self._max_width),
+                        make_frame(
+                            self._index,
+                            time.monotonic(),
+                            image,
+                            self._max_width,
+                            self._detail_width,
                         )
                     )
                     self._index += 1

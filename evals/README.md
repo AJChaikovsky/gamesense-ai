@@ -75,6 +75,34 @@ uv run gamesense-eval run --providers anthropic,google,openai,muse --judge anthr
 - `--repeats 3` repeats every case to see how consistent a model is. `--game` and `--case` narrow the run.
 - `--judge heuristic` (default) is free: it compares the tip headline with your example tips. `--judge anthropic` asks Claude Sonnet 5.5, which also sees the frames, to score usefulness (1 to 5) and groundedness. Spot-check its reasons in the report.
 
+## 4. Compare frame layouts (sharper frames)
+
+The live model misses small things (a pig across a field, the item in the hotbar) partly because each call squeezes two whole frames to 1024 px. A frame layout picks what goes out instead:
+
+| Layout | Images per call | Image tokens on GPT-5.6 Luna |
+| --- | --- | --- |
+| `baseline` | previous and current frame, 1024 px, JPEG 80 | about 1,380 |
+| `sharp` | previous and current frame, 1280 px, JPEG 90 | about 2,210 (+60%) |
+| `focus` | previous frame at 512 px, current frame at 1024 px, a zoom on the screen centre, and a HUD close-up (Minecraft hotbar and bars, FromSoft health and stamina; none for CS2, whose HUD comes from game data) | about 1,590 (+15%) |
+
+Compare them on the same cases in one run. The judge sees the same two sharp frames for every layout, so the scores line up:
+
+```bash
+uv run gamesense-eval run --providers openai --game minecraft --frames baseline,sharp,focus --judge anthropic --yes
+```
+
+The report gets a Frames column and an input tokens per call column. To see exactly what each layout sends at one moment, without any API calls:
+
+```bash
+uv run gamesense-eval views --clip evals/clips/minecraft_20261109_234431.mp4 --at 118 --game minecraft
+```
+
+It writes the images to `evals/reports/views-*/` and prints the token estimate and the prompt line that names each image. Check that the HUD crop frames your hotbar; the regions live in `capture/views.py`.
+
+Zooms are cut from a sharper copy of the newest frame (up to 1920 px) when the game runs above 1280 px. `record` now saves clips at up to 1920 px so evals see those sharper pixels too. Clips recorded before this change are 1280 px, so on them a zoom is an enlargement of the 1280 px frame rather than a truly sharper crop.
+
+To use a layout live: `GAMESENSE_FRAME_LAYOUT=focus` in `.env`, or `--frame-layout focus` on the engine.
+
 ## What the report measures
 
 | Metric | Meaning |
@@ -84,6 +112,7 @@ uv run gamesense-eval run --providers anthropic,google,openai,muse --judge anthr
 | Tip recall / false alarms | Spoke when it should / spoke when it should have stayed quiet |
 | Perception | Share of labeled observations the model listed |
 | Useful (1 to 5), Grounded | From the judge, on shown tips only |
+| Input tok/call | Average input tokens per call as the provider reported them, frames included |
 | p50 / p95 ms | Model latency, one call at a time |
 | $/call, $/hour | Estimated from reported token use. $/hour assumes 600 calls per hour |
 

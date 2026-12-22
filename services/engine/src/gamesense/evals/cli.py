@@ -2,6 +2,8 @@
 
     uv run gamesense-eval run                                   # every dataset, mock provider
     uv run gamesense-eval run --providers anthropic,google,openai,muse --judge anthropic --yes
+    uv run gamesense-eval run --providers openai --frames baseline,sharp,focus --yes
+    uv run gamesense-eval views --clip evals/clips/mc_001.mp4 --at 42.5 --game minecraft
     uv run gamesense-eval record --window "Minecraft" --seconds 120 --game minecraft
     uv run gamesense-eval add-case --dataset evals/datasets/minecraft.jsonl --clip mc_001.mp4 \\
         --game minecraft --end 42.5 --tip --obs night_falling --good "Find shelter before night"
@@ -19,6 +21,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from ..capture.views import LAYOUTS
 from ..config import DEFAULT_MODELS, load_env_file
 from ..providers import VisionModelProvider, create_provider
 from ..providers.pricing import estimate_cost, is_priced
@@ -66,7 +69,7 @@ def _print_result(r: CaseResult) -> None:
     tip = f'tip="{r.tip_message}"' if r.tip_shown else "silent"
     extra = r.error or ""
     print(
-        f"  [{status}] {r.provider}:{r.model} {r.case_id} {tip} "
+        f"  [{status}] {r.provider}:{r.model} [{r.frames}] {r.case_id} {tip} "
         f"({r.latency_ms or '-'} ms, ${r.cost_usd:.5f}) {extra}",
         file=sys.stderr,
         flush=True,
@@ -86,6 +89,14 @@ async def _run(args: argparse.Namespace) -> int:
         print(f"no cases found in {dataset}", file=sys.stderr)
         return 1
     specs = [parse_provider(s) for s in args.providers.split(",") if s.strip()]
+    layouts = [x.strip() for x in args.frames.split(",") if x.strip()]
+    unknown = [x for x in layouts if x not in LAYOUTS]
+    if unknown or not layouts:
+        print(
+            f"unknown frame layout(s) {', '.join(unknown)}; choose from {', '.join(LAYOUTS)}",
+            file=sys.stderr,
+        )
+        return 1
     judge = create_judge(args.judge)
     judge_model = getattr(judge, "model", None)
 
@@ -94,10 +105,14 @@ async def _run(args: argparse.Namespace) -> int:
         paid.append(f"judge {judge_model}")
     unpriced = [m for n, m in specs if n != "mock" and not is_priced(m)]
     estimate = estimate_run_cost(
-        [(n, m) for n, m in specs if n != "mock"], len(cases), args.repeats, judge_model
+        [(n, m) for n, m in specs if n != "mock"],
+        len(cases) * len(layouts),
+        args.repeats,
+        judge_model,
     )
     print(
-        f"{len(cases)} case(s) x {len(specs)} model(s) x {args.repeats} repeat(s). "
+        f"{len(cases)} case(s) x {len(specs)} model(s) x {len(layouts)} frame layout(s) "
+        f"x {args.repeats} repeat(s). "
         f"Estimated spend: ${estimate:.4f} (cap ${args.max_cost:.2f}).",
         file=sys.stderr,
     )
@@ -112,7 +127,9 @@ async def _run(args: argparse.Namespace) -> int:
 
     providers: list[VisionModelProvider] = [create_provider(n, m) for n, m in specs]
     clips_dir = Path(args.clips) if args.clips else clips_dir_for(dataset)
-    options = RunOptions(clips_dir=clips_dir, repeats=args.repeats, max_cost_usd=args.max_cost)
+    options = RunOptions(
+        clips_dir=clips_dir, repeats=args.repeats, max_cost_usd=args.max_cost, layouts=layouts
+    )
     started = datetime.now(UTC)
     try:
         results, stopped = await run_eval(cases, providers, judge, options, on_result=_print_result)
@@ -130,6 +147,7 @@ async def _run(args: argparse.Namespace) -> int:
         "repeats": args.repeats,
         "judge": judge.name if judge else "none",
         "providers": [f"{n}:{m}" for n, m in specs],
+        "frame_layouts": layouts,
         "stopped": stopped,
     }
     summaries = write_report(out_dir, results, meta)
@@ -139,7 +157,8 @@ async def _run(args: argparse.Namespace) -> int:
         silence = "n/a" if s.silence_accuracy is None else f"{s.silence_accuracy:.0%}"
         useful = "n/a" if s.usefulness is None else f"{s.usefulness:.2f}"
         print(
-            f"{s.provider}:{s.model}: valid {s.schema_valid_rate:.0%}, silence {silence}, "
+            f"{s.provider}:{s.model} [{s.frames}]: valid {s.schema_valid_rate:.0%}, "
+            f"silence {silence}, "
             f"useful {useful}, p95 {s.latency_p95_ms} ms, ${s.cost_per_hour_usd:.2f}/h"
         )
     print(f"report: {out_dir / 'report.md'}")
@@ -168,6 +187,34 @@ def _add_case(args: argparse.Namespace) -> int:
     )
     append_case(path, case)
     print(f"added {case.id} to {path}")
+    return 0
+
+
+def _views(args: argparse.Namespace) -> int:
+    from ..capture.views import FrameViews, estimate_image_tokens, layout_by_name
+    from .frames import extract
+
+    clip = Path(args.clip)
+    out = (
+        Path(args.out)
+        if args.out
+        else find_evals_dir() / "reports" / f"views-{clip.stem}-{args.at:g}"
+    )
+    out.mkdir(parents=True, exist_ok=True)
+    for name in [x.strip() for x in args.frames.split(",") if x.strip()]:
+        layout = layout_by_name(name)
+        frames = extract(clip, max(0.0, args.at - 1.0), args.at, layout=layout, game_id=args.game)
+        views = FrameViews(frames.jpegs, [""] * len(frames.jpegs), frames.sizes)
+        for i, (jpeg, (w, h)) in enumerate(zip(frames.jpegs, frames.sizes, strict=True), 1):
+            (out / f"{name}_{i}_{w}x{h}.jpg").write_bytes(jpeg)
+        kb = sum(len(j) for j in frames.jpegs) / 1024
+        print(
+            f"{name}: {len(frames.jpegs)} image(s), {kb:.0f} KB, about "
+            f"{estimate_image_tokens(views)} image tokens on GPT-5.6 Luna"
+        )
+        if frames.guide:
+            print(f"  prompt line: {frames.guide}")
+    print(f"images: {out}")
     return 0
 
 
@@ -221,6 +268,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     run.add_argument("--clips", help="clips folder (default: evals/clips)")
     run.add_argument("--providers", default="mock", help="comma-separated name[:model] list")
     run.add_argument("--judge", default="heuristic", help="none, heuristic or anthropic[:model]")
+    run.add_argument(
+        "--frames",
+        default="baseline",
+        help=f"comma-separated frame layouts to compare ({', '.join(LAYOUTS)})",
+    )
     run.add_argument("--repeats", type=int, default=1)
     run.add_argument("--case", action="append", help="only this case id (repeatable)")
     run.add_argument("--game", action="append", help="only this game id (repeatable)")
@@ -246,13 +298,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     add.add_argument("--notes")
     add.add_argument("--tag", action="append")
 
+    views = sub.add_parser("views", help="write the images each frame layout would send")
+    views.add_argument("--clip", required=True, help="path to a clip")
+    views.add_argument("--at", type=float, required=True, help="moment, in seconds")
+    views.add_argument("--game", default="generic")
+    views.add_argument("--frames", default=",".join(LAYOUTS), help="layouts to write")
+    views.add_argument("--out", help="folder (default: evals/reports/views-<clip>-<at>)")
+
     rec = sub.add_parser("record", help="record gameplay to evals/clips (Windows)")
     rec.add_argument("--game", default="generic", help="used in the file name")
     rec.add_argument("--window", help="window title substring (default: foreground window)")
     rec.add_argument("--replay", help="re-cut an existing video instead of capturing")
     rec.add_argument("--seconds", type=float, default=120.0)
     rec.add_argument("--fps", type=float, default=10.0)
-    rec.add_argument("--max-width", type=int, default=1280)
+    # Sharper than the live frames (1280) so zoomed crops in evals match live capture.
+    rec.add_argument("--max-width", type=int, default=1920)
     rec.add_argument("--out")
     return parser.parse_args(argv)
 
@@ -265,6 +325,8 @@ def main(argv: list[str] | None = None) -> None:
         code = asyncio.run(_run(args))
     elif args.command == "add-case":
         code = _add_case(args)
+    elif args.command == "views":
+        code = _views(args)
     else:
         code = _record(args)
     raise SystemExit(code)
