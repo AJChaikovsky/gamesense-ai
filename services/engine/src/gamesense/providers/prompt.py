@@ -62,8 +62,11 @@ def context_block(
     seconds_since_last_tip: float | None,
     telemetry: Sequence[str] = (),
     knowledge: Sequence[str] = (),
+    images: str | None = None,
 ) -> str:
     lines = ["Context:"]
+    if images:
+        lines.append(f"- Images in this request: {images}")
     if telemetry:
         lines.append(f"- Live game data (exact, reported by the game): {'; '.join(telemetry)}")
     lines.append(f"- Previous activity: {last_activity or 'unknown'}")

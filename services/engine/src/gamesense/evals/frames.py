@@ -2,15 +2,26 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import cv2
 
 from ..capture import Frame
-from ..capture.replay import downscale
-from ..coaching.loop import encode_jpeg
+from ..capture.replay import make_frame
+from ..capture.views import (
+    LAYOUTS,
+    FrameLayout,
+    FrameViews,
+    build_views,
+    frames_needed,
+    image_guide,
+)
 from ..perception import FastPath, Signals
+
+# The judge always sees the same images whatever layout the model got, so scores
+# from different layouts are comparable: the last two frames, sharp.
+JUDGE_LAYOUT = FrameLayout("judge", frame_width=1280, jpeg_quality=90, history_width=1280)
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,6 +29,9 @@ class CaseFrames:
     jpegs: list[bytes]
     signals: Signals
     frame_times: list[float]
+    guide: str | None = None  # prompt line naming each image (layouts with crops)
+    sizes: list[tuple[int, int]] = field(default_factory=list)
+    judge_jpegs: list[bytes] = field(default_factory=list)
 
 
 def extract(
@@ -26,16 +40,17 @@ def extract(
     end_s: float,
     *,
     sample_fps: float = 4.0,
-    frames_per_call: int = 2,
     max_width: int = 1280,
-    model_frame_width: int = 1024,
-    jpeg_quality: int = 80,
+    detail_width: int = 1920,
+    layout: FrameLayout | None = None,
+    game_id: str | None = None,
 ) -> CaseFrames:
     """Sample the clip from ``start_s`` to ``end_s`` like ``ReplaySource`` does.
 
     Every sampled frame goes through the fast path (so the signals match a live run),
-    and the last ``frames_per_call`` frames are encoded exactly as the loop encodes them.
+    and the images for the model are built exactly as the live loop builds them.
     """
+    layout = layout or LAYOUTS["baseline"]
     cap = cv2.VideoCapture(str(clip))
     if not cap.isOpened():
         raise FileNotFoundError(f"cannot open clip: {clip}")
@@ -54,16 +69,21 @@ def extract(
             ok, image = cap.read()
             if not ok:
                 break
-            frame = Frame(id=f"f{i}", index=i, timestamp=ts, image=downscale(image, max_width))
+            frame = make_frame(i, ts, image, max_width, detail_width)
             signals = fast.update(frame)
             frames.append(frame)
         if signals is None:
             raise ValueError(f"no frames in {clip} between {start_s}s and {end_s}s")
-        chosen = frames[-frames_per_call:]
+        chosen = frames[-frames_needed(layout) :]
+        views: FrameViews = build_views(chosen, layout, game_id)
+        judge = build_views(frames[-frames_needed(JUDGE_LAYOUT) :], JUDGE_LAYOUT)
         return CaseFrames(
-            jpegs=[encode_jpeg(f, model_frame_width, jpeg_quality) for f in chosen],
+            jpegs=views.jpegs,
             signals=signals,
             frame_times=[f.timestamp for f in chosen],
+            guide=image_guide(layout, views),
+            sizes=views.sizes,
+            judge_jpegs=judge.jpegs,
         )
     finally:
         cap.release()

@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..capture.views import DEFAULT_LAYOUT, layout_by_name
 from ..games import game_by_id
 from ..knowledge import KnowledgeBase
 from ..providers import AnalysisRequest, ProviderError, VisionModelProvider
@@ -29,6 +30,7 @@ class CaseResult:
     game: str
     repeat: int
     ok: bool
+    frames: str = DEFAULT_LAYOUT  # frame layout the model was sent (capture/views.py)
     error: str | None = None
     latency_ms: int | None = None
     cost_usd: float = 0.0
@@ -57,8 +59,7 @@ class RunOptions:
     repeats: int = 1
     max_cost_usd: float = 1.0
     sample_fps: float = 4.0
-    frames_per_call: int = 2
-    model_frame_width: int = 1024
+    layouts: Sequence[str] = (DEFAULT_LAYOUT,)
     show_threshold: float = SHOW_THRESHOLD
 
 
@@ -82,7 +83,11 @@ def build_request(
     return AnalysisRequest(
         system_prompt=system_prompt(game, kb.core(game.game_id)),
         context=context_block(
-            recent_tips=[], last_activity=None, last_observations=[], seconds_since_last_tip=None
+            recent_tips=[],
+            last_activity=None,
+            last_observations=[],
+            seconds_since_last_tip=None,
+            images=frames.guide,
         ),
         frames_jpeg=frames.jpegs,
         request_id=uuid.uuid4().hex,
@@ -99,6 +104,7 @@ async def run_case(
     *,
     repeat: int = 0,
     show_threshold: float = SHOW_THRESHOLD,
+    layout: str = DEFAULT_LAYOUT,
 ) -> CaseResult:
     result = CaseResult(
         provider=provider.name,
@@ -107,6 +113,7 @@ async def run_case(
         game=case.game,
         repeat=repeat,
         ok=False,
+        frames=layout,
         expect_tip=case.labels.expect_tip,
     )
     try:
@@ -135,7 +142,7 @@ async def run_case(
         result.evidence_linked = bool(tip.evidence) and all(e in observed for e in tip.evidence)
         if judge is not None:
             try:
-                verdict = await judge.judge(case, analysis, frames.jpegs)
+                verdict = await judge.judge(case, analysis, frames.judge_jpegs or frames.jpegs)
             except ProviderError as exc:
                 result.judge_reason = f"judge failed: {exc}"
             else:
@@ -154,40 +161,45 @@ async def run_eval(
     *,
     on_result: Callable[[CaseResult], None] | None = None,
 ) -> tuple[list[CaseResult], str | None]:
-    """Run every case on every provider. Returns the results and a stop reason, if any.
+    """Run every case on every provider and frame layout. Returns the results and a stop
+    reason, if any.
 
     Calls run one at a time so latency numbers aren't skewed by our own concurrency.
     The run stops early once estimated spend (models plus judge) passes ``max_cost_usd``.
     """
-    frames_cache: dict[str, CaseFrames] = {}
+    frames_cache: dict[tuple[str, str], CaseFrames] = {}
     results: list[CaseResult] = []
     spent = 0.0
     for provider in providers:
-        for repeat in range(options.repeats):
-            for case in cases:
-                if options.max_cost_usd > 0 and spent >= options.max_cost_usd:
-                    return results, f"stopped early: spend reached ${spent:.4f}"
-                frames = frames_cache.get(case.id)
-                if frames is None:
-                    frames = extract(
-                        options.clips_dir / case.clip,
-                        case.start_s,
-                        case.end_s,
-                        sample_fps=options.sample_fps,
-                        frames_per_call=options.frames_per_call,
-                        model_frame_width=options.model_frame_width,
+        for layout_name in options.layouts:
+            layout = layout_by_name(layout_name)
+            for repeat in range(options.repeats):
+                for case in cases:
+                    if options.max_cost_usd > 0 and spent >= options.max_cost_usd:
+                        return results, f"stopped early: spend reached ${spent:.4f}"
+                    key = (case.id, layout_name)
+                    frames = frames_cache.get(key)
+                    if frames is None:
+                        frames = extract(
+                            options.clips_dir / case.clip,
+                            case.start_s,
+                            case.end_s,
+                            sample_fps=options.sample_fps,
+                            layout=layout,
+                            game_id=case.game,
+                        )
+                        frames_cache[key] = frames
+                    result = await run_case(
+                        provider,
+                        case,
+                        frames,
+                        judge,
+                        repeat=repeat,
+                        show_threshold=options.show_threshold,
+                        layout=layout_name,
                     )
-                    frames_cache[case.id] = frames
-                result = await run_case(
-                    provider,
-                    case,
-                    frames,
-                    judge,
-                    repeat=repeat,
-                    show_threshold=options.show_threshold,
-                )
-                spent += result.cost_usd + result.judge_cost_usd
-                results.append(result)
-                if on_result is not None:
-                    on_result(result)
+                    spent += result.cost_usd + result.judge_cost_usd
+                    results.append(result)
+                    if on_result is not None:
+                        on_result(result)
     return results, None

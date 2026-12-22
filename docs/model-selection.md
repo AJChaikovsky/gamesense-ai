@@ -49,6 +49,18 @@ Takeaways:
 4. For subscription pricing, a heavy player (40 hours a month) costs roughly $10 to $30 a month on cheap-tier models. Plans will need an hour or token allowance, not unlimited use.
 5. Reasoning models bill thinking tokens as output. Keep thinking or effort low on the live role.
 
+### Frame layouts
+
+What each call sends is configurable (`GAMESENSE_FRAME_LAYOUT`, see `capture/views.py` and [evals/README.md](../evals/README.md#4-compare-frame-layouts-sharper-frames)). GPT-5.6 Luna bills images by 32 px patches times 1.2 and doesn't shrink them on the default detail setting, so tokens follow our own resize ([OpenAI images guide](https://developers.openai.com/api/docs/guides/images-vision)):
+
+| Layout | Image tokens per call (Luna) | Approx. image cost per hour (600 calls) |
+| --- | --- | --- |
+| `baseline`: 2 frames at 1024x576 | 1,384 | $0.17 |
+| `sharp`: 2 frames at 1280x720 | 2,208 | $0.26 |
+| `focus`: frame, centre zoom, HUD close-up, small previous frame | about 1,590 | $0.19 |
+
+Building the images takes 4 to 8 ms per call in every layout (measured on a cloud dev container, not the gaming PC); keeping the sharp copy for zooms adds about 1 ms per captured frame. `baseline` stays the default until the eval shows a layout scores better.
+
 ## Benchmark plan (Milestone 2)
 
 1. **Dataset:** about 20 short clips per game (60 in total) recorded by AJ. Each has human labels: what's observable (HUD values, threats, activity) and what a good coach would say, or "stay silent."

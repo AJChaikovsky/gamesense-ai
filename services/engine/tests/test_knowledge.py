@@ -198,6 +198,7 @@ def test_eval_requests_use_the_same_core_knowledge(kb: KnowledgeBase) -> None:
         game = "minecraft"
 
     class Frames:
+        guide = None
         jpegs = (b"x",)
         signals = Signals(frame_id="f0", timestamp=0.0, scene_change=0.0, activity=0.0)
 

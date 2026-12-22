@@ -27,6 +27,7 @@ from . import __version__
 from .api.server import create_app
 from .capture import FrameRingBuffer, ReplaySource
 from .capture.base import CaptureSource
+from .capture.views import LAYOUTS, layout_by_name
 from .coaching import CoachingConfig, CoachingLoop
 from .coaching.feedback import FeedbackLog, default_data_dir
 from .coaching.trigger import TriggerPolicy
@@ -62,6 +63,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--sample-fps", type=float, default=4.0)
     parser.add_argument("--buffer-seconds", type=float, default=60.0)
     parser.add_argument("--max-width", type=int, default=1280)
+    parser.add_argument(
+        "--frame-layout",
+        choices=sorted(LAYOUTS),
+        default=None,
+        help="images per model call: baseline, sharp or focus (default: baseline)",
+    )
     parser.add_argument("--log-level", default=os.environ.get("GAMESENSE_LOG_LEVEL", "INFO"))
     parser.add_argument("--version", action="version", version=__version__)
     return parser.parse_args(argv)
@@ -84,6 +91,8 @@ def settings_from(args: argparse.Namespace) -> Settings:
     s.sample_fps = args.sample_fps
     s.buffer_seconds = args.buffer_seconds
     s.max_width = args.max_width
+    if args.frame_layout:
+        s.frame_layout = args.frame_layout
     s.loop = not args.no_loop
     if args.gsi_port is not None:
         s.gsi_port = args.gsi_port
@@ -92,6 +101,9 @@ def settings_from(args: argparse.Namespace) -> Settings:
 
 
 def build_source(s: Settings, buffer: FrameRingBuffer) -> CaptureSource | None:
+    layout = layout_by_name(s.frame_layout)
+    # Keep a sharp copy of the newest frame only when the layout cuts crops from it.
+    detail_width = s.detail_width if layout.center_zoom or layout.hud_zoom else 0
     mode = s.capture
     if mode == "auto":
         mode = "replay" if s.replay else ("window" if sys.platform == "win32" else "none")
@@ -99,13 +111,22 @@ def build_source(s: Settings, buffer: FrameRingBuffer) -> CaptureSource | None:
         if not s.replay:
             raise SystemExit("--capture replay needs --replay PATH")
         return ReplaySource(
-            s.replay, buffer, sample_fps=s.sample_fps, max_width=s.max_width, loop=s.loop
+            s.replay,
+            buffer,
+            sample_fps=s.sample_fps,
+            max_width=s.max_width,
+            detail_width=detail_width,
+            loop=s.loop,
         )
     if mode == "window":
         from .capture.windows import WindowsCaptureSource
 
         return WindowsCaptureSource(
-            s.window, buffer, sample_fps=s.sample_fps, max_width=s.max_width
+            s.window,
+            buffer,
+            sample_fps=s.sample_fps,
+            max_width=s.max_width,
+            detail_width=detail_width,
         )
     return None
 
@@ -116,8 +137,7 @@ def build_engine(s: Settings, *, coach: bool = True) -> Engine:
     if coach:
         config = CoachingConfig(
             tick_hz=s.sample_fps,
-            frames_per_call=s.frames_per_call,
-            model_frame_width=s.model_frame_width,
+            frame_layout=s.frame_layout,
             hourly_budget_usd=s.hourly_budget_usd,
             trigger=TriggerPolicy(
                 scene_change_threshold=s.scene_change_threshold,

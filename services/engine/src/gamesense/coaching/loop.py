@@ -12,12 +12,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Literal
 
-import cv2
 from gamesense_contracts import CoachingDecision, CoachingStatus, StatusEvent, TipEvent
 from gamesense_contracts.events import ControlMessage, FeedbackMessage
 
-from ..capture import Frame, FrameRingBuffer
-from ..capture.replay import downscale
+from ..capture import FrameRingBuffer
+from ..capture.views import build_views, frames_needed, image_guide, layout_by_name
 from ..games import GENERIC, GameProfile, detect_game
 from ..games.foreground import WindowInfo, foreground_window
 from ..knowledge import KnowledgeBase
@@ -40,9 +39,7 @@ Publish = Callable[[TipEvent | StatusEvent], None]
 @dataclass(slots=True)
 class CoachingConfig:
     tick_hz: float = 4.0
-    frames_per_call: int = 2
-    model_frame_width: int = 1024
-    jpeg_quality: int = 80
+    frame_layout: str = "baseline"  # see capture/views.py
     min_confidence: float = 0.55
     max_situation_change: float = 0.5  # summed scene change since the request
     error_backoff_s: float = 10.0  # doubles per consecutive failure, up to max_backoff_s
@@ -76,15 +73,6 @@ class _Held:
 
 
 _PRIORITY_RANK = {"urgent": 0, "important": 1, "info": 2}
-
-
-def encode_jpeg(frame: Frame, width: int, quality: int) -> bytes:
-    ok, buf = cv2.imencode(
-        ".jpg", downscale(frame.image, width), [cv2.IMWRITE_JPEG_QUALITY, quality]
-    )
-    if not ok:
-        raise RuntimeError("JPEG encode failed")
-    return bytes(buf.tobytes())
 
 
 class CoachingLoop:
@@ -223,13 +211,9 @@ class CoachingLoop:
         await self._start_request(signals, reason, now)
 
     async def _start_request(self, signals: Signals, reason: str, now: float) -> None:
-        frames = self.buffer.last(self.config.frames_per_call)
-        jpegs = await asyncio.to_thread(
-            lambda: [
-                encode_jpeg(f, self.config.model_frame_width, self.config.jpeg_quality)
-                for f in frames
-            ]
-        )
+        layout = layout_by_name(self.config.frame_layout)
+        frames = self.buffer.last(frames_needed(layout))
+        views = await asyncio.to_thread(build_views, frames, layout, self._game.game_id)
         last_tip = self.config.cooldown.last_tip_time()
         game_id = self._game.game_id
         snippets: list[str] = []
@@ -246,8 +230,9 @@ class CoachingLoop:
                 seconds_since_last_tip=(now - last_tip) if last_tip else None,
                 telemetry=self.telemetry.facts() if self.telemetry is not None else (),
                 knowledge=snippets,
+                images=image_guide(layout, views),
             ),
-            frames_jpeg=jpegs,
+            frames_jpeg=views.jpegs,
             request_id=uuid.uuid4().hex,
             game_id=self._game.game_id,
             hints={"scene_change": signals.scene_change, "activity": signals.activity},

@@ -181,6 +181,31 @@ def test_cli_run_writes_report(evals_dir: Path, capsys: pytest.CaptureFixture[st
     assert len((out / "results.jsonl").read_text().splitlines()) == 2
 
 
+def test_cli_compares_frame_layouts(evals_dir: Path) -> None:
+    out = evals_dir / "reports" / "layouts"
+    argv = ["run", "--dataset", str(evals_dir / "datasets"), "--out", str(out)]
+    with pytest.raises(SystemExit) as exit_info:
+        main([*argv, "--frames", "baseline,focus"])
+    assert exit_info.value.code == 0
+    summary = json.loads((out / "summary.json").read_text())
+    assert [m["frames"] for m in summary["models"]] == ["baseline", "focus"]
+    assert "| mock:mock-coach | focus |" in (out / "report.md").read_text()
+    with pytest.raises(SystemExit) as exit_info:
+        main([*argv, "--frames", "blurry"])
+    assert exit_info.value.code == 1
+
+
+def test_cli_views_writes_images(evals_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    out = evals_dir / "reports" / "views"
+    argv = ["views", "--clip", str(evals_dir / "clips" / "sample.mp4"), "--at", "2.0"]
+    with pytest.raises(SystemExit) as exit_info:
+        main([*argv, "--game", "minecraft", "--out", str(out)])
+    assert exit_info.value.code == 0
+    names = sorted(p.name.split("_")[0] for p in out.glob("*.jpg"))
+    assert names.count("baseline") == 2 and names.count("focus") == 4
+    assert "image tokens on GPT-5.6 Luna" in capsys.readouterr().out
+
+
 def test_cli_refuses_paid_run_without_yes(evals_dir: Path) -> None:
     with pytest.raises(SystemExit) as exit_info:
         main(["run", "--dataset", str(evals_dir / "datasets"), "--providers", "anthropic"])

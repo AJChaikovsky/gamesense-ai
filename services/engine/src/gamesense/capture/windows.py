@@ -19,8 +19,7 @@ from typing import Any, Literal
 
 import numpy as np
 
-from .base import Frame
-from .replay import downscale
+from .replay import make_frame
 from .ring_buffer import FrameRingBuffer
 
 log = logging.getLogger(__name__)
@@ -39,6 +38,7 @@ class WindowsCaptureSource:
         window_hwnd: int | None = None,
         sample_fps: float = 4.0,
         max_width: int = 1280,
+        detail_width: int = 0,
         backend: Literal["auto", "wgc", "dxgi"] = "auto",
     ) -> None:
         if not _IS_WINDOWS:
@@ -51,6 +51,7 @@ class WindowsCaptureSource:
         self._buffer = buffer
         self._interval = 1.0 / sample_fps if sample_fps > 0 else 0.0
         self._max_width = max_width
+        self._detail_width = detail_width
         self._backend = backend
         self._index = 0
         self._last_emit = 0.0
@@ -105,8 +106,7 @@ class WindowsCaptureSource:
             index = self._index
             self._index += 1
         # The capture buffer is only valid during the callback, so always copy.
-        image = np.array(downscale(image_bgr, self._max_width), dtype=np.uint8, copy=True)
-        self._buffer.append(Frame(id=f"f{index}", index=index, timestamp=now, image=image))
+        self._buffer.append(make_frame(index, now, image_bgr, self._max_width, self._detail_width))
 
     def _resolve_target(self) -> None:
         if self._window_hwnd:

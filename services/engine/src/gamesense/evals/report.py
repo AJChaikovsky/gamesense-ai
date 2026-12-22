@@ -19,6 +19,7 @@ CALLS_PER_HOUR = 600
 class ModelSummary:
     provider: str
     model: str
+    frames: str
     calls: int
     errors: int
     schema_valid_rate: float
@@ -29,6 +30,7 @@ class ModelSummary:
     evidence_linked_rate: float | None
     usefulness: float | None
     grounded_rate: float | None
+    input_tokens_per_call: int | None
     latency_p50_ms: int | None
     latency_p95_ms: int | None
     cost_per_call_usd: float
@@ -55,11 +57,11 @@ def percentile(values: Sequence[int], pct: float) -> int | None:
 
 
 def summarize(results: Sequence[CaseResult]) -> list[ModelSummary]:
-    groups: dict[tuple[str, str], list[CaseResult]] = {}
+    groups: dict[tuple[str, str, str], list[CaseResult]] = {}
     for r in results:
-        groups.setdefault((r.provider, r.model), []).append(r)
+        groups.setdefault((r.provider, r.model, r.frames), []).append(r)
     summaries = []
-    for (provider, model), rs in groups.items():
+    for (provider, model, frames), rs in groups.items():
         ok = [r for r in rs if r.ok]
         latencies = [r.latency_ms for r in ok if r.latency_ms is not None]
         cost = sum(r.cost_usd for r in rs)
@@ -68,6 +70,7 @@ def summarize(results: Sequence[CaseResult]) -> list[ModelSummary]:
             ModelSummary(
                 provider=provider,
                 model=model,
+                frames=frames,
                 calls=len(rs),
                 errors=len(rs) - len(ok),
                 schema_valid_rate=len(ok) / len(rs),
@@ -82,6 +85,9 @@ def summarize(results: Sequence[CaseResult]) -> list[ModelSummary]:
                 ),
                 usefulness=_mean([float(r.usefulness) for r in ok if r.usefulness is not None]),
                 grounded_rate=_rate([r.grounded for r in ok if r.grounded is not None]),
+                input_tokens_per_call=(
+                    round(sum(r.input_tokens for r in ok) / len(ok)) if ok else None
+                ),
                 latency_p50_ms=percentile(latencies, 50),
                 latency_p95_ms=percentile(latencies, 95),
                 cost_per_call_usd=per_call,
@@ -118,15 +124,17 @@ def render_markdown(
         "",
         "## Summary",
         "",
-        "| Model | Valid | Silence acc. | Tip recall | False alarms | Perception | "
-        "Useful (1-5) | Grounded | p50 / p95 ms | $/call | $/hour |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| Model | Frames | Valid | Silence acc. | Tip recall | False alarms | Perception | "
+        "Useful (1-5) | Grounded | Input tok/call | p50 / p95 ms | $/call | $/hour |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for s in summaries:
         lines.append(
-            f"| {s.provider}:{s.model} | {_pct(s.schema_valid_rate)} | {_pct(s.silence_accuracy)} "
+            f"| {s.provider}:{s.model} | {s.frames} | {_pct(s.schema_valid_rate)} "
+            f"| {_pct(s.silence_accuracy)} "
             f"| {_pct(s.tip_recall)} | {_pct(s.false_alarm_rate)} | {_pct(s.perception_recall)} "
             f"| {_num(s.usefulness)} | {_pct(s.grounded_rate)} "
+            f"| {_num(s.input_tokens_per_call, '{:.0f}')} "
             f"| {_num(s.latency_p50_ms, '{:.0f}')} / {_num(s.latency_p95_ms, '{:.0f}')} "
             f"| {s.cost_per_call_usd:.5f} | {s.cost_per_hour_usd:.2f} |"
         )
@@ -138,13 +146,15 @@ def render_markdown(
         "",
         "## Cases",
         "",
-        "| Model | Case | Expect tip | Shown | Tip | Perception | Useful | Latency | Note |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| Model | Frames | Case | Expect tip | Shown | Tip | Perception | Useful | Latency "
+        "| Note |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for r in results:
         note = r.error or r.judge_reason or ""
         lines.append(
-            f"| {r.provider}:{r.model} | {r.case_id} | {'yes' if r.expect_tip else 'no'} "
+            f"| {r.provider}:{r.model} | {r.frames} | {r.case_id} "
+            f"| {'yes' if r.expect_tip else 'no'} "
             f"| {'yes' if r.tip_shown else 'no'} | {(r.tip_message or '').replace('|', '/')} "
             f"| {_pct(r.perception_recall)} | {r.usefulness or ''} | {r.latency_ms or ''} "
             f"| {note.replace('|', '/')[:120]} |"

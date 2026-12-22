@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import threading
 import time
 from collections import deque
@@ -31,6 +32,9 @@ class FrameRingBuffer:
 
     def append(self, frame: Frame) -> None:
         with self._lock:
+            # Only the newest frame keeps its sharp copy (see Frame.detail).
+            if self._frames and self._frames[-1].detail is not None:
+                self._frames[-1] = dataclasses.replace(self._frames[-1], detail=None)
             self._frames.append(frame)
             self._arrivals.append(frame.timestamp)
 
