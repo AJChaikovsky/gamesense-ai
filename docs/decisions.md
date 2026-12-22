@@ -117,3 +117,9 @@ We start with one model call per trigger that returns both a `GameState` and an 
 - **CS2:** screen reading plus Valve's official Game State Integration (a config file the game reads, with no memory access). Third-party platforms such as FACEIT run their own anti-cheat and may restrict overlays, so we treat them as unsupported for live tips until verified.
 - **FromSoft-style RPG:** screen only, borderless mode. Easy Anti-Cheat doesn't object to external screen capture, but we never inject.
 - **Minecraft:** screen first. An optional Fabric mod for telemetry comes later and only for single-player or servers that allow it.
+
+## ADR-011: League of Legends gets post-game reviews and pre-game prep, not live tips
+
+**Choice:** League coaching is built from the Riot API's Match-V5 data for the player's own finished games, plus static matchup notes before a game. It has no live tips and doesn't read the Live Client Data API. Findings offer several options rather than one instruction, and other players appear only as champions. See [league.md](league.md).
+
+**Why:** Riot's League policy rejects apps that dictate player decisions or reveal session information the player didn't have, while explicitly allowing training tools on your own match history and overlays with static pre-game information. Reviews are computed with plain arithmetic, so they cost nothing and an optional model only words the summary.
