@@ -65,7 +65,23 @@ Takeaways:
 
 ## Results
 
-Not run yet. Waiting on labeled clips of real play. Results and the chosen live and deep models get recorded here with numbers.
+### Minecraft, 2026-11-10 (16 cases, run once, judged by Claude Sonnet 5.5)
+
+13 moments where a tip is warranted and 3 where silence is correct, from one labeled 5-minute recording ([evals/datasets/minecraft.jsonl](../evals/datasets/minecraft.jsonl)). Second run, after the prompt revision in PR #21; first-run numbers in brackets.
+
+| Model | Useful (1-5) | Grounded | Est. $/hour |
+| --- | --- | --- | --- |
+| OpenAI GPT-5.6 Luna | **3.21** (2.92) | **79%** (67%) | $0.68 |
+| Gemini 3.1 Flash-Lite | 2.91 (2.43) | 64% (36%) | $0.87 |
+| Claude Haiku 5.5 | 2.86 (2.25) | 43% (25%) | $0.29 |
+| Meta Muse Spark 1.1 | 2.69 (2.36) | 25% (29%) | $3.88 |
+
+- **Provisional live model: OpenAI GPT-5.6 Luna.** Best on both usefulness and groundedness, at mid-range cost.
+- Gemini returned 5 "overloaded" errors in the run, a risk for live coaching.
+- Muse Spark costs 5 to 6 times more and was the least grounded, so it is out of live-tip testing. It stays a candidate for the deep (review) role.
+- Every model still missed small objects (a pig, a stonecutter, village beds, a tameable wolf).
+- 16 cases run once is a small sample: small gaps between models are mostly noise. Each game should reach about 20 cases run 3 times before the choice is final. CS2 and the RPG are next.
+- The deep model is not chosen yet.
 
 ## Hackathon note
 
