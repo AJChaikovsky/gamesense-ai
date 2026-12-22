@@ -9,16 +9,17 @@ they never act for the player.
 
 from __future__ import annotations
 
-import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Literal
 
-from gamesense_contracts import CoachingDecision, Condition
+from gamesense_contracts import CoachingDecision
 
+from .buyplan import BuyPlanner
 from .state import Cs2State
-
-Priority = Literal["info", "important", "urgent"]
+from .tips import RuleTip
+from .tips import buy_window as _buy_window
+from .tips import cond as _cond
+from .tips import make_tip as _tip
 
 ARMOR_COST = 650
 KIT_COST = 400
@@ -29,55 +30,12 @@ FREEZE_END_S = 6.0
 UNSPENT_MONEY = 4500
 
 
-@dataclass(frozen=True, slots=True)
-class RuleTip:
-    """A rule's proposal; ``key`` limits it to once per round."""
-
-    decision: CoachingDecision
-    key: tuple[int, str]
-
-
-def _tip(
-    action: str,
-    category: str,
-    message: str,
-    *,
-    detail: str | None = None,
-    priority: Priority = "info",
-    expires: float = 8,
-    valid_while: tuple[Condition, ...] = (),
-    evidence: tuple[str, ...] = (),
-) -> CoachingDecision:
-    return CoachingDecision(
-        id=f"rule_{uuid.uuid4().hex[:10]}",
-        category=category,
-        action=action,
-        message=message,
-        detail=detail,
-        priority=priority,
-        confidence=0.95,
-        delivery="immediate",
-        expires_in_seconds=max(3, min(120, round(expires))),
-        valid_while=list(valid_while),
-        evidence=[f"gsi:{e}" for e in evidence],
-    )
-
-
-def _cond(observation_type: str, op: str, value: object = None) -> Condition:
-    return Condition(observation_type=observation_type, op=op, value=value)  # type: ignore[arg-type]
-
-
 def _freeze_ending(s: Cs2State) -> bool:
     return (
         s.round_phase == "freezetime"
         and s.phase_ends_in is not None
         and s.phase_ends_in <= FREEZE_END_S
     )
-
-
-def _buy_window(s: Cs2State) -> float:
-    """Seconds a buy tip stays relevant: rest of freeze time plus a little buy time."""
-    return (s.phase_ends_in or 0) + 8
 
 
 # A rule sees the new state and the previous one (None on the first update).
@@ -205,6 +163,7 @@ class Cs2Rules:
     """Runs every rule on each GSI update and remembers which fired this round."""
 
     rules: tuple[Rule, ...] = RULES
+    planner: BuyPlanner | None = field(default_factory=BuyPlanner)
     _delivered: set[tuple[int, str]] = field(default_factory=set)
     _round: tuple[str | None, int | None] | None = None
 
@@ -213,13 +172,22 @@ class Cs2Rules:
         if round_id != self._round:
             self._round = round_id
             self._delivered.clear()
+        tips: list[RuleTip] = []
+        # The planner also runs while dead and spectating, to give the round-end heads-up.
+        planned = self.planner.update(state) if self.planner is not None else None
+        if planned is not None:
+            key = (state.map_round or 0, planned.action)
+            if key not in self._delivered:
+                tips.append(RuleTip(planned, key))
         if not state.in_game or not state.has_economy:
-            return []
-        tips = []
+            return tips
+        saving = self.planner is not None and self.planner.saving(state)
         for rule in self.rules:
             decision = rule(state, prev)
             if decision is None:
                 continue
+            if decision.action == "buy_armor" and saving:
+                continue  # the buy plan said to save; don't contradict it
             key = (state.map_round or 0, decision.action)
             if key not in self._delivered:
                 tips.append(RuleTip(decision, key))
@@ -227,3 +195,5 @@ class Cs2Rules:
 
     def mark_delivered(self, tip: RuleTip) -> None:
         self._delivered.add(tip.key)
+        if self.planner is not None:
+            self.planner.mark_delivered(tip.decision)

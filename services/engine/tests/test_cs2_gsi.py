@@ -109,12 +109,14 @@ def test_ct_round_rules_fire_once_each_at_the_right_moment() -> None:
     delivered, _ = _play("ct_forgot_armor.jsonl")
     actions = [(t, d.action) for t, d in delivered]
     assert actions == [
+        (0.0, "buy_full_tight"),  # the buy plan shows as soon as freeze time starts
         (9.4, "buy_armor"),  # waits until freeze time is nearly over
         (9.4, "buy_defuse_kit"),
         (52.3, "play_for_trades_low_hp"),
         (66.0, "clear_site_before_defuse"),
+        (79.4, "preview_save"),  # lost with $2,150: heads-up for next round on the end screen
     ]
-    armor = delivered[0][1]
+    armor = delivered[1][1]
     assert armor.priority == "important" and armor.id.startswith("rule_")
     assert {c.observation_type for c in armor.valid_while} == {"armor", "money"}
     assert armor.expires_in_seconds == 14  # 5.6 s of freeze time + 8 s of buy time
@@ -191,16 +193,18 @@ def test_rule_tips_go_through_the_coach_cooldown() -> None:
     loop.telemetry = feed
     # The kit tip lands 0 s after the armor tip, then again 3.7 s later: both too soon.
     assert [d.action for _, d in delivered] == [
+        "buy_full_tight",
         "buy_armor",
         "play_for_trades_low_hp",
         "clear_site_before_defuse",
+        "preview_save",
     ]
     assert [e.decision.action for e in events if isinstance(e, TipEvent)] == [
         d.action for _, d in delivered
     ]
     assert loop.suppressed["too_soon"] == 2
     status = loop.status()
-    assert status.local_tips == 3 and status.tips_delivered == 3 and status.calls == 0
+    assert status.local_tips == 5 and status.tips_delivered == 5 and status.calls == 0
 
 
 def test_rule_tips_respect_pause() -> None:
@@ -311,7 +315,7 @@ async def test_replay_cli_drives_a_running_feed(tmp_path: Path) -> None:
         await server.stop()
     assert code == 0 and bad == 1 and feed.updates == 9
     # Replayed in well under a second, so the cooldown lets only the first tip through.
-    assert [e.decision.action for e in events if isinstance(e, TipEvent)] == ["buy_armor"]
+    assert [e.decision.action for e in events if isinstance(e, TipEvent)] == ["buy_full_tight"]
 
 
 # -- installer ----------------------------------------------------------------------

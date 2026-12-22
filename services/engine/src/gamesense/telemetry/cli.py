@@ -4,6 +4,7 @@
     uv run gamesense-gsi install --cs2-dir "D:\\SteamLibrary\\...\\game\\csgo\\cfg"
     uv run gamesense-gsi print                   # show the config without writing it
     uv run gamesense-gsi replay round.jsonl      # play recorded payloads into a running engine
+    uv run gamesense-gsi econ match.jsonl        # check buy plans and money predictions offline
 
 Record real payloads while you play by starting the engine with
 ``--gsi-record ~/gsi/round.jsonl`` (or GAMESENSE_GSI_RECORD). Recordings hold game
@@ -22,7 +23,14 @@ from pathlib import Path
 from typing import Any
 
 from ..coaching.feedback import default_data_dir
-from .cs2 import DEFAULT_PORT, find_cs2_cfg_dir, install, load_or_create_token
+from .cs2 import (
+    DEFAULT_PORT,
+    Cs2Rules,
+    find_cs2_cfg_dir,
+    install,
+    load_or_create_token,
+    parse_state,
+)
 from .cs2.install import render_config
 
 
@@ -40,6 +48,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p_replay.add_argument("recording", type=Path)
     p_replay.add_argument("--port", type=int, default=DEFAULT_PORT)
     p_replay.add_argument("--speed", type=float, default=1.0, help="2 = twice as fast")
+    p_econ = sub.add_parser(
+        "econ", help="run a recording through the rules offline: tips and money predictions"
+    )
+    p_econ.add_argument("recording", type=Path)
     return parser.parse_args(argv)
 
 
@@ -85,8 +97,45 @@ def replay(path: Path, *, port: int, speed: float, token: str) -> int:
     return 0
 
 
+def econ_report(path: Path) -> str:
+    """Every rule tip a recording would trigger, and how the money predictions did.
+
+    Needs no engine and makes no network calls. Use it on real recordings to check
+    the economy numbers in ``cs2/economy.py`` against what the game actually paid.
+    """
+    rules = Cs2Rules()
+    lines: list[str] = []
+    prev = None
+    for t, payload in load_recording(path):
+        state = parse_state(payload)
+        for tip in rules.evaluate(state, prev):
+            rules.mark_delivered(tip)
+            lines.append(
+                f"{t:8.1f}s  round {(state.map_round or 0) + 1:>2}  {tip.decision.message}"
+            )
+        prev = state
+    checks = rules.planner.checks if rules.planner is not None else []
+    lines.append("")
+    lines.append("Money predictions (round end -> next freeze time):")
+    for c in checks:
+        mark = "ok" if c.hit else "MISS"
+        lines.append(
+            f"  round {c.round + 1:>2}: predicted ${c.predicted:,} ({c.predicted_plan}), "
+            f"got ${c.actual:,} ({c.actual_plan})  {mark}"
+        )
+    if checks:
+        hits = sum(c.hit for c in checks)
+        lines.append(f"  {hits}/{len(checks)} right")
+    else:
+        lines.append("  none (needs a round end followed by the next freeze time)")
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
+    if args.command == "econ":
+        print(econ_report(args.recording))
+        return
     token = load_or_create_token(default_data_dir())
     if args.command == "print":
         print(render_config(token, args.port), end="")
