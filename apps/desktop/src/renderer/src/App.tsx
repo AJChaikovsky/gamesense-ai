@@ -14,6 +14,7 @@ import {
   Timer
 } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
+import { LeaguePanel } from './components/LeaguePanel'
 import { type LinkState, useEngine } from './hooks/useEngine'
 import { formatUptime } from './lib/engineClient'
 import { cn } from './lib/utils'
@@ -281,6 +282,8 @@ export default function App(): ReactNode {
             : ''}
         </p>
       </section>
+
+      <LeaguePanel engineReady={link === 'connected'} />
     </main>
   )
 }

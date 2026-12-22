@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from .. import __version__
 from ..engine import Engine
+from .league import league_router
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +37,7 @@ def create_app(engine: Engine, token: str) -> FastAPI:
             await engine.stop()
 
     app = FastAPI(title="GameSense Engine", version=__version__, lifespan=lifespan)
+    app.include_router(league_router(token))
 
     @app.get("/health")
     async def health(x_gamesense_token: str | None = Header(default=None)) -> dict[str, object]:

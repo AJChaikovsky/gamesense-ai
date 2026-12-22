@@ -1,6 +1,6 @@
 # Knowledge packs
 
-Curated game knowledge used by the live coach. One folder per game id (`cs2`, `fromsoft_rpg`, `minecraft`). Each markdown file starts with front matter:
+Curated game knowledge used by the live coach. One folder per game id (`cs2`, `fromsoft_rpg`, `minecraft`, `league_of_legends`). Each markdown file starts with front matter:
 
 ```markdown
 ---

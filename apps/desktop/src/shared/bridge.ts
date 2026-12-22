@@ -24,6 +24,29 @@ export interface AppMetrics {
   processCount: number
 }
 
+/** Result of an HTTP call to the engine's local API, made by the shell on the renderer's behalf. */
+export interface EngineResponse<T = unknown> {
+  ok: boolean
+  status: number
+  data: T | null
+  error?: string
+}
+
+export type EngineMethod = 'GET' | 'POST'
+
+/** Engine HTTP routes the renderer may call through the shell (League reviews and prep). */
+export const ENGINE_REQUEST_PREFIXES = ['/league/'] as const
+
+/** Only allowed engine routes, no traversal, and a bounded length. */
+export function allowedEnginePath(path: unknown): path is string {
+  return (
+    typeof path === 'string' &&
+    path.length <= 300 &&
+    !path.includes('..') &&
+    ENGINE_REQUEST_PREFIXES.some((prefix) => path.startsWith(prefix))
+  )
+}
+
 export interface GameSenseBridge {
   platform: string
   getEngineConnection(): Promise<EngineConnection>
@@ -33,6 +56,8 @@ export interface GameSenseBridge {
   onHotkey(listener: (hotkey: Hotkey) => void): () => void
   /** Each hotkey's shortcut and whether the OS accepted it (false = another app holds it). */
   getHotkeyStatus(): Promise<Record<Hotkey, HotkeyStatus>>
+  /** Call an allowed engine HTTP route (see ENGINE_REQUEST_PREFIXES). */
+  engineRequest<T = unknown>(method: EngineMethod, path: string): Promise<EngineResponse<T>>
 }
 
 export const IPC = {
@@ -40,7 +65,8 @@ export const IPC = {
   appMetrics: 'app:metrics',
   overlayVisible: 'overlay:visible',
   hotkey: 'hotkey',
-  hotkeyStatus: 'hotkey:status'
+  hotkeyStatus: 'hotkey:status',
+  engineRequest: 'engine:request'
 } as const
 
 /**

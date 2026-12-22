@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import {
   type AppMetrics,
   type EngineConnection,
+  type EngineResponse,
   type GameSenseBridge,
   type Hotkey,
   type HotkeyStatus,
@@ -19,7 +20,9 @@ const bridge: GameSenseBridge = {
     return () => ipcRenderer.removeListener(IPC.hotkey, handler)
   },
   getHotkeyStatus: () =>
-    ipcRenderer.invoke(IPC.hotkeyStatus) as Promise<Record<Hotkey, HotkeyStatus>>
+    ipcRenderer.invoke(IPC.hotkeyStatus) as Promise<Record<Hotkey, HotkeyStatus>>,
+  engineRequest: <T>(method: 'GET' | 'POST', path: string) =>
+    ipcRenderer.invoke(IPC.engineRequest, method, path) as Promise<EngineResponse<T>>
 }
 
 contextBridge.exposeInMainWorld('gamesense', bridge)

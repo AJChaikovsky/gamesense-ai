@@ -2,6 +2,7 @@ import { join, resolve } from 'node:path'
 import { BrowserWindow, app, ipcMain, shell } from 'electron'
 import { type AppMetrics, IPC } from '../shared/bridge'
 import { EngineProcess } from './engine'
+import { engineRequest } from './engineRequest'
 import { registerHotkeys, unregisterHotkeys } from './hotkeys'
 import { createOverlayWindow } from './overlay'
 
@@ -81,6 +82,9 @@ function appMetrics(): AppMetrics {
 app.whenReady().then(() => {
   ipcMain.handle(IPC.engineConnection, () => engine.connection())
   ipcMain.handle(IPC.appMetrics, () => appMetrics())
+  ipcMain.handle(IPC.engineRequest, (_event, method: unknown, path: unknown) =>
+    engineRequest(engine, method, path)
+  )
   ipcMain.handle(IPC.overlayVisible, (_event, visible: boolean) => {
     if (!overlay || overlay.isDestroyed()) return
     if (visible) overlay.showInactive()

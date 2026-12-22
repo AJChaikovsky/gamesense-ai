@@ -122,6 +122,10 @@ uv run gamesense-gsi replay ~/gsi/match.jsonl --speed 2                # into a 
 
 Rule tips go through the same pause, policy and cooldown checks as model tips. The rules live in `services/engine/src/gamesense/telemetry/cs2/rules.py`.
 
+## League of Legends reviews and prep
+
+Riot's policy rules out live advice for League, so GameSense reviews your finished games and preps matchups before a game instead. Set `RIOT_API_KEY`, `GAMESENSE_RIOT_ID` and `GAMESENSE_LOL_PLATFORM` in `.env`, then run `uv run gamesense-league review` or use the League section of the dashboard. `uv run gamesense-league sample` writes a made-up game to try it without a key. Details, policy notes and costs are in [docs/league.md](docs/league.md).
+
 ## Game knowledge packs
 
 Curated markdown in `knowledge/<game>/` gives the coach facts it shouldn't guess, such as CS2 money values, Soulslike healing timing and Minecraft progression. Each game's `core.md` goes in the system prompt (stable, so providers can cache it). The other sections are indexed in SQLite FTS5 at startup, and the best matches for the current situation are added to each model call. See [knowledge/README.md](knowledge/README.md) for the format. Then run `uv run gamesense-knowledge check`, and use `uv run gamesense-knowledge search cs2 "bomb planted"` to see what the coach would retrieve.

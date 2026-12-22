@@ -13,6 +13,7 @@ dependencies = [
   "anthropic>=1.0",
   "google-genai>=1.0",
   "openai>=3.0",
+  "httpx>=0.27",
   "psutil>=6.0",
   "windows-capture>=2.0; sys_platform == 'win32'",
 ]
@@ -22,6 +23,7 @@ gamesense-engine = "gamesense.__main__:main"
 gamesense-eval = "gamesense.evals.cli:main"
 gamesense-gsi = "gamesense.telemetry.cli:main"
 gamesense-knowledge = "gamesense.knowledge.cli:main"
+gamesense-league = "gamesense.league.cli:main"
 
 [tool.uv.sources]
 gamesense-contracts = { workspace = true }
